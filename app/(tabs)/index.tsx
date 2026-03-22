@@ -1,98 +1,221 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { useMemo, useState } from 'react';
+import { Button, Pressable, ScrollView, StyleSheet, TextInput } from 'react-native';
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
+import { ChatPromptTemplate } from '@langchain/core/prompts';
+import { HumanMessage, type BaseMessage } from '@langchain/core/messages';
+
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import { Colors } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+import { buildChatModel, getConfiguredProvider } from '@/lib/chat-model';
+
+type Provider = 'anthropic' | 'openai';
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const colorScheme = useColorScheme() ?? 'light';
+  const isDark = colorScheme === 'dark';
+  const defaultProvider = getConfiguredProvider();
+  const [provider, setProvider] = useState<Provider>(defaultProvider);
+  const [input, setInput] = useState('');
+  const [messages, setMessages] = useState<BaseMessage[]>([]);
+  const [isSending, setIsSending] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
+  const model = useMemo(() => {
+    return buildChatModel({
+      provider,
+      anthropicApiKey: process.env.EXPO_PUBLIC_ANTHROPIC_API_KEY,
+      openaiApiKey: process.env.EXPO_PUBLIC_OPENAI_API_KEY,
+    });
+  }, [provider]);
+
+  const sendMessage = async () => {
+    if (!input.trim() || isSending) {
+      return;
+    }
+
+    const prompt = ChatPromptTemplate.fromMessages([
+      ['system', 'You are a concise assistant for a mobile chat app.'],
+      ['placeholder', '{messages}'],
+    ]);
+
+    const originalInput = input;
+    const currentMessages = [...messages, new HumanMessage(originalInput)];
+
+    setInput('');
+    setIsSending(true);
+    setErrorMessage(null);
+    setMessages(currentMessages);
+
+    try {
+      const chain = prompt.pipe(model);
+      const response = await chain.invoke({ messages: currentMessages });
+      setMessages((prev) => [...prev, response]);
+    } catch {
+      setMessages((prev) => prev.slice(0, -1));
+      setInput(originalInput);
+      setErrorMessage('Message failed. Check API key/provider configuration.');
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  return (
+    <ThemedView style={styles.screen}>
+      <ThemedView style={styles.header}>
+        <ThemedText type="title" style={styles.headerTitle}>
+          LangChain Chat
         </ThemedText>
+        <ThemedText>SDK 54 app with selectable model provider</ThemedText>
       </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
+
+      <ThemedView style={styles.providerRow}>
+        <Pressable
+          onPress={() => setProvider('anthropic')}
+          style={[
+            styles.providerButton,
+            {
+              borderColor: provider === 'anthropic' ? Colors[colorScheme].tint : isDark ? '#3c3f44' : '#c8c8c8',
+              backgroundColor: provider === 'anthropic' ? (isDark ? '#1d323a' : '#e6f5fa') : 'transparent',
+            },
+          ]}>
+          <ThemedText type="defaultSemiBold">Anthropic</ThemedText>
+        </Pressable>
+        <Pressable
+          onPress={() => setProvider('openai')}
+          style={[
+            styles.providerButton,
+            {
+              borderColor: provider === 'openai' ? Colors[colorScheme].tint : isDark ? '#3c3f44' : '#c8c8c8',
+              backgroundColor: provider === 'openai' ? (isDark ? '#1d323a' : '#e6f5fa') : 'transparent',
+            },
+          ]}>
+          <ThemedText type="defaultSemiBold">OpenAI</ThemedText>
+        </Pressable>
       </ThemedView>
-    </ParallaxScrollView>
+
+      <ScrollView style={styles.messagesContainer} contentContainerStyle={styles.messagesContent}>
+        {messages.length === 0 ? (
+          <ThemedText>
+            Ask a question to start chatting. Set EXPO_PUBLIC_LLM_PROVIDER and the matching API key.
+          </ThemedText>
+        ) : null}
+
+        {messages.map((message, i) => {
+          const isHuman = message._getType() === 'human';
+          return (
+            <ThemedView
+              key={`${message._getType()}-${i}`}
+              style={[
+                isHuman ? styles.humanMessage : styles.aiMessage,
+                {
+                  backgroundColor: isHuman
+                    ? isDark
+                      ? '#27424f'
+                      : '#d9edf4'
+                    : isDark
+                      ? '#2a2d33'
+                      : '#edf0f3',
+                  borderColor: isDark ? '#3a3d43' : 'transparent',
+                },
+              ]}>
+              <ThemedText style={[styles.messageText, { color: isDark ? '#f1f3f5' : '#11181C' }]}> 
+                {typeof message.content === 'string'
+                  ? message.content
+                  : JSON.stringify(message.content)}
+              </ThemedText>
+            </ThemedView>
+          );
+        })}
+
+        {errorMessage ? (
+          <ThemedText style={[styles.errorText, { color: isDark ? '#ff8f88' : '#c5221f' }]}> 
+            {errorMessage}
+          </ThemedText>
+        ) : null}
+      </ScrollView>
+
+      <TextInput
+        style={[
+          styles.messageInput,
+          {
+            borderColor: isDark ? '#3c3f44' : '#d8d8d8',
+            backgroundColor: isDark ? '#1d1f22' : '#ffffff',
+            color: Colors[colorScheme].text,
+          },
+        ]}
+        placeholderTextColor={isDark ? '#9aa0a6' : '#7a7a7a'}
+        placeholder="Ask a question..."
+        value={input}
+        editable={!isSending}
+        onChangeText={setInput}
+        onSubmitEditing={sendMessage}
+      />
+      <Button title={isSending ? 'Sending...' : 'Send'} onPress={sendMessage} disabled={isSending} />
+    </ThemedView>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
+  screen: {
+    flex: 1,
+    paddingTop: 56,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    gap: 10,
+  },
+  header: {
+    gap: 4,
+  },
+  headerTitle: {
+    lineHeight: 38,
+  },
+  providerRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
+  providerButton: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  messagesContainer: {
+    flex: 1,
+  },
+  messagesContent: {
+    gap: 10,
+    paddingVertical: 6,
+  },
+  humanMessage: {
+    marginLeft: 'auto',
+    maxWidth: '88%',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  aiMessage: {
+    marginRight: 'auto',
+    maxWidth: '88%',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  messageText: {
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  messageInput: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    height: 48,
+    fontSize: 17,
+  },
+  errorText: {
+    color: '#c5221f',
   },
 });
